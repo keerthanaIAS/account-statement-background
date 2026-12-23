@@ -1,4 +1,3 @@
-
 import React, { useEffect, useState } from 'react';
 
 import {
@@ -13,15 +12,9 @@ import {
 
 import * as Notifications from 'expo-notifications';
 
-import StatementWorker from './modules/statement-worker/src';
-
-type StatementStatus = {
-  status: string | null;
-  pdfPath: string | null;
-  scheduledAt: string | null;
-  completedAt: string | null;
-  error: string | null;
-};
+import StatementWorker, {
+  StatementStatus,
+} from './modules/statement-worker/src';
 
 export default function App() {
   const [status, setStatus] = useState('NOT_REQUESTED');
@@ -29,6 +22,9 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [scheduledAt, setScheduledAt] = useState('');
   const [completedAt, setCompletedAt] = useState('');
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [workState, setWorkState] = useState('');
 
   async function requestNotificationPermission() {
     const current =
@@ -41,7 +37,7 @@ export default function App() {
       if (requested.status !== 'granted') {
         Alert.alert(
           'Notification Permission',
-          'Notifications are disabled. You can still generate the statement.'
+          'Notifications are disabled. Enable them in Android settings to receive statement alerts.'
         );
       }
     }
@@ -56,17 +52,19 @@ export default function App() {
       setPdfPath(result.pdfPath || '');
       setScheduledAt(result.scheduledAt || '');
       setCompletedAt(result.completedAt || '');
+      setError(result.error || '');
+      setAttempt(result.runAttemptCount || 0);
+      setWorkState(result.workState || '');
 
-      if (result.status === 'FAILED' && result.error) {
-        console.log('Statement generation failed:', result.error);
-      }
-
-    } catch (error) {
-      console.log('Status error:', error);
+    } catch (e) {
+      console.log('Status error:', e);
     }
   }
 
-  async function generateStatement() {
+  async function scheduleStatement(
+    simulateRetry: boolean,
+    simulatePermanentFailure: boolean
+  ) {
     try {
       setLoading(true);
 
@@ -75,24 +73,70 @@ export default function App() {
       const workId =
         await StatementWorker.scheduleStatement(
           'Shiv',
-          '1234567890'
+          '1234567890',
+          simulateRetry,
+          simulatePermanentFailure,
+          5
         );
 
       setStatus('SCHEDULED');
       setPdfPath('');
-      setCompletedAt('');
+      setError('');
+      setAttempt(0);
+
+      let testDescription = 'Normal statement generation';
+
+      if (simulateRetry) {
+        testDescription =
+          'Temporary failure test: the worker will retry twice and then generate the PDF.';
+      }
+
+      if (simulatePermanentFailure) {
+        testDescription =
+          'Permanent failure test: the worker will fail without retrying.';
+      }
 
       Alert.alert(
         'Statement Scheduled',
-        `Account statement will be generated after a minimum delay of 5 minutes.\n\nWork ID: ${workId}`
+        `${testDescription}\n\nInitial delay: 5 minutes\nWork ID: ${workId}`
       );
 
       await refreshStatus();
 
-    } catch (error) {
+    } catch (e) {
       Alert.alert(
-        'Error',
-        String(error)
+        'Scheduling Error',
+        String(e)
+      );
+
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function rescheduleStatement() {
+    try {
+      setLoading(true);
+
+      const workId =
+        await StatementWorker.rescheduleStatement();
+
+      setStatus('SCHEDULED');
+      setPdfPath('');
+      setError('');
+      setAttempt(0);
+
+      Alert.alert(
+        'Statement Rescheduled',
+        `A new statement job has been scheduled.\n\nDelay: 1 minute\nWork ID: ${workId}`
+      );
+
+      await refreshStatus();
+
+    } catch (e) {
+      Alert.alert(
+        'Reschedule Error',
+        String(e)
       );
 
     } finally {
@@ -102,18 +146,27 @@ export default function App() {
 
   async function cancelStatement() {
     try {
+      setLoading(true);
+
       await StatementWorker.cancelStatement();
 
       setStatus('CANCELLED');
-      setPdfPath('');
 
       Alert.alert(
         'Cancelled',
         'Background statement job cancelled.'
       );
 
-    } catch (error) {
-      Alert.alert('Error', String(error));
+      await refreshStatus();
+
+    } catch (e) {
+      Alert.alert(
+        'Cancellation Error',
+        String(e)
+      );
+
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -129,10 +182,10 @@ export default function App() {
     try {
       await StatementWorker.openStatement();
 
-    } catch (error) {
+    } catch (e) {
       Alert.alert(
         'Unable to Open PDF',
-        `${String(error)}\n\nCheck that an Android PDF viewer is installed.`
+        String(e)
       );
     }
   }
@@ -150,15 +203,17 @@ export default function App() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
+
       <Text style={styles.title}>
         Account Statement POC
       </Text>
 
       <Text style={styles.subtitle}>
-        Android WorkManager Background Execution
+        Android WorkManager Retry and Failure Handling
       </Text>
 
       <View style={styles.card}>
+
         <Text style={styles.label}>
           Account Holder
         </Text>
@@ -182,9 +237,11 @@ export default function App() {
         <Text style={styles.value}>
           December 2026
         </Text>
+
       </View>
 
       <View style={styles.card}>
+
         <Text style={styles.label}>
           Background Task Status
         </Text>
@@ -193,47 +250,99 @@ export default function App() {
           {status}
         </Text>
 
+        <Text style={styles.label}>
+          WorkManager State
+        </Text>
+
+        <Text style={styles.value}>
+          {workState || 'No job state'}
+        </Text>
+
+        <Text style={styles.label}>
+          Execution Attempt
+        </Text>
+
+        <Text style={styles.value}>
+          {attempt}
+        </Text>
+
         {!!scheduledAt && (
-          <Text style={styles.dateText}>
-            Scheduled At: {
-              new Date(
+          <>
+            <Text style={styles.label}>
+              Scheduled At
+            </Text>
+
+            <Text>
+              {new Date(
                 Number(scheduledAt)
-              ).toLocaleString()
-            }
-          </Text>
+              ).toLocaleString()}
+            </Text>
+          </>
         )}
 
         {!!completedAt && (
-          <Text style={styles.dateText}>
-            Completed At: {
-              new Date(
+          <>
+            <Text style={styles.label}>
+              Last Completion / Failure Time
+            </Text>
+
+            <Text>
+              {new Date(
                 Number(completedAt)
-              ).toLocaleString()
-            }
-          </Text>
+              ).toLocaleString()}
+            </Text>
+          </>
         )}
 
-        {status === 'COMPLETED' && (
-          <Text style={styles.successText}>
-            PDF generated successfully.
-          </Text>
+        {!!error && (
+          <>
+            <Text style={styles.errorLabel}>
+              Error / Retry Reason
+            </Text>
+
+            <Text style={styles.errorText}>
+              {error}
+            </Text>
+          </>
         )}
 
-        {status === 'FAILED' && (
-          <Text style={styles.errorText}>
-            PDF generation failed. Check native worker logs.
-          </Text>
-        )}
       </View>
 
       {loading && (
-        <ActivityIndicator size="large" />
+        <ActivityIndicator
+          size="large"
+          color="#176B45"
+        />
       )}
 
       <Button
-        title="Generate Statement (5 Minutes)"
-        onPress={generateStatement}
+        title="Schedule Normal Statement (5 Minutes)"
+        onPress={() =>
+          scheduleStatement(false, false)
+        }
         disabled={loading}
+      />
+
+      <View style={styles.space} />
+
+      <Button
+        title="Test Automatic Retry (5 Minutes)"
+        onPress={() =>
+          scheduleStatement(true, false)
+        }
+        disabled={loading}
+        color="#176B45"
+      />
+
+      <View style={styles.space} />
+
+      <Button
+        title="Test Permanent Failure (5 Minutes)"
+        onPress={() =>
+          scheduleStatement(false, true)
+        }
+        disabled={loading}
+        color="#B00020"
       />
 
       <View style={styles.space} />
@@ -241,6 +350,16 @@ export default function App() {
       <Button
         title="Refresh Status"
         onPress={refreshStatus}
+        disabled={loading}
+      />
+
+      <View style={styles.space} />
+
+      <Button
+        title="Manually Reschedule Failed Statement (1 Minute)"
+        onPress={rescheduleStatement}
+        disabled={loading || status !== 'FAILED'}
+        color="#176B45"
       />
 
       <View style={styles.space} />
@@ -248,27 +367,30 @@ export default function App() {
       <Button
         title="Cancel Background Task"
         onPress={cancelStatement}
+        disabled={loading}
         color="red"
       />
 
       <View style={styles.space} />
 
       <Button
-        title="Open Downloaded Statement PDF"
+        title="Open / Download Statement PDF"
         onPress={openStatement}
-        disabled={status !== 'COMPLETED' || !pdfPath}
+        disabled={loading || status !== 'COMPLETED' || !pdfPath}
       />
 
       <Text style={styles.footer}>
-        The statement is generated by native Android WorkManager
-        and saved in Downloads/AccountStatements.
-        Closing the app does not cancel normal scheduled work.
+        The statement generation runs natively using Android WorkManager.
+        Closing the app does not cancel scheduled work.
+        Temporary failures can be retried automatically.
       </Text>
+
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+
   container: {
     flexGrow: 1,
     padding: 24,
@@ -314,20 +436,15 @@ const styles = StyleSheet.create({
     marginVertical: 10,
   },
 
-  dateText: {
-    marginTop: 8,
-    color: '#555',
-  },
-
-  successText: {
-    color: '#176B45',
+  errorLabel: {
+    color: '#B00020',
+    fontWeight: 'bold',
     marginTop: 12,
-    fontWeight: '600',
   },
 
   errorText: {
-    color: 'red',
-    marginTop: 12,
+    color: '#B00020',
+    marginTop: 5,
   },
 
   space: {
@@ -339,4 +456,5 @@ const styles = StyleSheet.create({
     marginTop: 30,
     color: '#666',
   },
+
 });

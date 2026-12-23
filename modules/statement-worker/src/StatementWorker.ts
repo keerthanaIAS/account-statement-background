@@ -1,11 +1,10 @@
-
 import { requireNativeModule } from 'expo-modules-core';
 
-type StatementStatus = {
+export type StatementStatus = {
   status: string | null;
-  workState?: string | null;
-  workId?: string | null;
-  runAttemptCount?: number | null;
+  workState: string | null;
+  workId: string | null;
+  runAttemptCount: number | null;
   pdfPath: string | null;
   scheduledAt: string | null;
   completedAt: string | null;
@@ -15,10 +14,15 @@ type StatementStatus = {
 type StatementWorkerType = {
   scheduleStatement(
     accountName: string,
-    accountNumber: string
+    accountNumber: string,
+    simulateRetry: boolean,
+    simulatePermanentFailure: boolean,
+    delayMinutes: number
   ): Promise<string>;
 
   getStatementStatus(): Promise<StatementStatus>;
+
+  rescheduleStatement(): Promise<string>;
 
   openStatement(): Promise<boolean>;
 
