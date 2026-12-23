@@ -964,3 +964,54 @@ WorkManager still has the job details saved, so it can reschedule or execute the
 | Android notification                  | Your Kotlin Worker               |
 
 
+
+keerthana@Keerthanas-MacBook-Air android % adb uninstall com.keerthana.accountstatementpoc
+Success
+keerthana@Keerthanas-MacBook-Air android % adb install app/build/outputs/apk/release/app-release.apk
+Performing Streamed Install
+Success
+keerthana@Keerthanas-MacBook-Air android % cp app/build/outputs/apk/release/app-release.apk ~/Desktop/account-statement-background-release.apk
+keerthana@Keerthanas-MacBook-Air android % 
+
+adb logcat -c
+adb logcat -v time '*:E' > /tmp/crash2.log
+
+###### We found the actual cause of the app crash:
+The important error is:
+Unable to get provider androidx.startup.InitializationProvider
+
+Caused by:
+java.lang.NoSuchMethodException:
+androidx.work.impl.WorkDatabase_Impl.<init> []
+
+- This happens during Android app startup, before your app screen loads.
+
+- The fix is to add a ProGuard keep rule for Room's generated database constructors.
+
+* Apply the fix:
+---------------
+From your project root, run:
+cd ~/Desktop/account-statement-background
+
+touch android/app/proguard-rules.pro
+
+grep -qF -- '-keep class * extends androidx.room.RoomDatabase { void <init>(); }' android/app/proguard-rules.pro || cat >> android/app/proguard-rules.pro <<'EOF'
+
+# Keep Room generated database constructors used by WorkManager reflection.
+-keep class * extends androidx.room.RoomDatabase { void <init>(); }
+EOF
+
+* Verify the rule:
+------------------
+cat android/app/proguard-rules.pro
+
+* Now build a fresh release APK:
+--------------------------------
+Run:
+cd ~/Desktop/account-statement-background/android
+
+./gradlew clean
+./gradlew assembleRelease
+
+or:
+keerthana@Keerthanas-MacBook-Air android % eas build --profile preview --platform android --local
