@@ -1,0 +1,9 @@
+expo.modules.statementworker.statement-worker-pngs-0 /Users/keerthana/Desktop/account-statement-background/modules/statement-worker/android/build/generated/res/pngs/debug
+expo.modules.statementworker.statement-worker-updated_navigation_xml-1 /Users/keerthana/Desktop/account-statement-background/modules/statement-worker/android/build/generated/updated_navigation_xml/debug
+expo.modules.statementworker.statement-worker-mergeDebugResources-2 /Users/keerthana/Desktop/account-statement-background/modules/statement-worker/android/build/intermediates/incremental/debug/mergeDebugResources/merged.dir
+expo.modules.statementworker.statement-worker-mergeDebugResources-3 /Users/keerthana/Desktop/account-statement-background/modules/statement-worker/android/build/intermediates/incremental/debug/mergeDebugResources/stripped.dir
+expo.modules.statementworker.statement-worker-debug-4 /Users/keerthana/Desktop/account-statement-background/modules/statement-worker/android/build/intermediates/merged_res/debug/mergeDebugResources
+expo.modules.statementworker.statement-worker-debug-5 /Users/keerthana/Desktop/account-statement-background/modules/statement-worker/android/build/intermediates/packaged_res/debug/packageDebugResources
+expo.modules.statementworker.statement-worker-debug-6 /Users/keerthana/Desktop/account-statement-background/modules/statement-worker/android/src/debug/res
+expo.modules.statementworker.statement-worker-main-7 /Users/keerthana/Desktop/account-statement-background/modules/statement-worker/android/src/main/res
+gradleHome-0 /Users/keerthana/.gradle

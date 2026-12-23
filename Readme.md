@@ -760,9 +760,11 @@ Open:
 modules/statement-worker/android/src/main/AndroidManifest.xml
 
 Code:
-<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-<uses-permission android:name="android.permission.WAKE_LOCK" />
-<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+</manifest>
 
 Open your root app.json:
 {
@@ -785,4 +787,180 @@ npx expo prebuild --clean --platform android
 
 Now build and run:
 npx expo run:android
+
+11. Test the background task
+StatementWorkerModule.kt:
+.setInitialDelay(1, TimeUnit.MINUTES)
+
+Rebuild the app:
+npx expo run:android
+
+Test:
+1. Open the app.
+2. Tap Generate Statement.
+3. Confirm status is SCHEDULED.
+4. Close the app completely.
+5. Wait 1–3 minutes.
+6. Check whether Android shows the statement completion notification.
+7. Reopen the app.
+8. Tap Refresh Status.
+9. Confirm status is COMPLETED.
+10. Tap View / Share Statement PDF.
+
+Expected status progression:
+NOT_REQUESTED
+      |
+      v
+  SCHEDULED
+      |
+      v
+   RUNNING
+      |
+      v
+  COMPLETED
+
+The PDF is saved in the app's private storage:
+/data/data/com.keerthana.accountstatementpoc/files/account-statements/
+
+Important Android testing detail:
+For this POC, close the app using Home or swipe it away from Recents. Do not use Android Settings → Force Stop or adb shell am force-stop during the normal test. Android force-stop can prevent scheduled jobs from running until the app is launched again.
+
+For the real 30-minute test, restore:
+.setInitialDelay(30, TimeUnit.MINUTES)
+
+## When the user taps Generate Account Statement:
+1. App.tsx calls your custom native module StatementWorker.
+2. StatementWorkerModule.kt receives the request from JavaScript.
+3. Kotlin creates a OneTimeWorkRequest for AccountStatementWorker.
+4. WorkManager schedules the job with a 30-minute initial delay.
+5. The scheduling information is persisted by WorkManager in its internal database.
+6. The app shows the status as SCHEDULED.
+At this point, the job is registered. The statement has not been generated yet.
+
+### When the app is closed:
+After the user closes or swipes away the app:
+- React Native UI is no longer running.
+- The JavaScript timer and UI polling stop.
+- The Android system still has the scheduled WorkManager job persisted.
+- Once the delay has elapsed and Android allows the job to run, WorkManager starts the worker.
+
+* The process is:
+----------------
+User schedules statement
+        |
+        v
+React Native App.tsx
+        |
+        v
+StatementWorkerModule.kt
+        |
+        v
+WorkManager schedules job
+        |
+        v
+User closes app
+        |
+        v
+30-minute delay passes
+        |
+        v
+Android WorkManager starts Worker
+        |
+        v
+AccountStatementWorker.kt
+        |
+        v
+Generate PDF using PdfDocument
+        |
+        v
+Save PDF in app private storage
+        |
+        v
+Update SharedPreferences status
+        |
+        v
+Show Android notification
+
+#### What exactly is AccountStatementWorker doing?
+Your Kotlin Worker runs natively on Android.
+
+It does not need React Native or JavaScript to be alive.
+
+* Inside AccountStatementWorker.kt:
+-------------------------------------
+- It reads the account name and number passed when scheduling.
+- It creates sample account transactions.
+- It uses Android's PdfDocument API to generate a PDF.
+- It saves the PDF inside the application's private files directory.
+- It updates the status to COMPLETED.
+- It posts the Android notification saying the statement is ready.
+
+* Important difference:
+Situation	                              Will the scheduled job run?
+---------                                 ---------------------------
+App is open	                                                Yes
+App minimized / in background	                            Yes
+App swiped away from Recents	                         Normally yes
+Phone restarts	                                    WorkManager can reschedule persisted work
+User force-stops app in Android Settings	        No, jobs are blocked until app is launched again
+Android battery restrictions delay execution	     It may run later than 30 minutes
+
+##### i not create this db but local SQLite database workmanger creating? or native default behviour?
+Correct! You did not create the SQLite database. WorkManager creates and manages it automatically.
+
+It is the default internal behaviour of Android's WorkManager library.
+
+* Where is that database?
+--------------------------
+WorkManager manages its own database inside your Android application's private data directory.
+
+* Conceptually:
+-------------
+Android device
+    |
+    └── Your application
+          |
+          └── Private app data
+                |
+                ├── databases/
+                |      └── WorkManager's internal database
+                |
+                ├── files/
+                |      └── account-statements/
+                |             └── statement.pdf
+                |
+                └── shared_prefs/
+                       └── statement_poc.xml
+
+* Why does persistence matter?
+------------------------------
+Suppose:
+1. You schedule statement generation.
+2. WorkManager saves the job information.
+3. You close the app.
+4. The app's process gets killed.
+5. Android later starts the scheduled work.
+WorkManager still has the job details saved, so it can reschedule or execute the work without relying on the old React Native process.
+* One important distinction: the database stores the scheduled work details, not the finished statement PDF. Your Worker generates that PDF separately when it runs.
+
+* Here's what happens:
+-----------------------
+1. You add the WorkManager dependency to your native module:
+   implementation "androidx.work:work-runtime-ktx:2.10.5"
+2. Your Kotlin code calls:
+   WorkManager.getInstance(context).enqueue(request)
+3. WorkManager internally manages its own SQLite database.                                                           -->*important notes*
+4. It stores the scheduled job information, including its ID, state, input data and scheduling details.
+5. Even if your app process is killed, WorkManager can recover the scheduled work using its persisted information.
+
+* Think of it this way:
+-----------------------
+| Component                             | Who creates/manages it?          |
+| ------------------------------------- | -------------------------------- |
+| WorkManager SQLite database           | WorkManager automatically        |
+| Work request                          | Your Kotlin code                 |
+| Account statement PDF                 | Your `AccountStatementWorker.kt` |
+| Statement status in SharedPreferences | Your Kotlin code                 |
+| Android notification                  | Your Kotlin Worker               |
+
 
